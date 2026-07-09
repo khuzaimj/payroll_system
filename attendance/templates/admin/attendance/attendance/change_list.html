@@ -1,0 +1,8 @@
+{% extends "admin/change_list.html" %}
+
+{% block object-tools-items %}
+  <li>
+    <a href="{{ daily_entry_url }}" class="addlink">Daily Attendance Entry</a>
+  </li>
+  {{ block.super }}
+{% endblock %}

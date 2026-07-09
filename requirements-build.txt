@@ -1,0 +1,9 @@
+# Build-time-only dependencies for packaging the Windows desktop app
+# (Step 9.4). Not needed to develop or run the app normally -- install
+# these in addition to requirements.txt only when you're about to run
+# desktop_app\build_windows.bat on a Windows machine.
+#
+#   pip install -r requirements.txt -r requirements-build.txt
+
+-r requirements.txt
+pyinstaller>=6.0,<7.0

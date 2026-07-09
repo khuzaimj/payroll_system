@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payroll Summary — {{ month_year }}</title>
+  <style>
+    :root {
+      --ink: #1c1e21;
+      --muted: #6b7280;
+      --line: #e3e5e8;
+      --accent: #2f5d50;
+      --accent-light: #eaf1ee;
+      --bg: #f7f7f5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 32px 20px 80px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 20px; }
+    a.back { color: var(--accent); text-decoration: none; font-size: 0.85rem; }
+    a.back:hover { text-decoration: underline; }
+
+    .messages { margin-bottom: 18px; }
+    .msg {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      margin-bottom: 8px;
+      border: 1px solid;
+    }
+    .msg.success { background: var(--accent-light); border-color: #cfe0d8; color: #234a3d; }
+    .msg.warning { background: #fff8e6; border-color: #f0dfa8; color: #7a5c00; }
+    .msg.error { background: #fdecea; border-color: #f3c6c1; color: #922018; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .month-picker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    .month-picker label { font-size: 0.85rem; color: var(--muted); }
+    .month-picker input[type="month"] {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.9rem;
+    }
+    .month-picker button, a.btn {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 6px;
+      padding: 7px 14px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      text-decoration: none;
+      color: var(--ink);
+      display: inline-block;
+    }
+    .month-picker button:hover, a.btn:hover { background: var(--accent-light); }
+    a.btn.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    a.btn.primary:hover { background: #26463c; }
+
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    thead th {
+      text-align: left;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      background: #fafafa;
+    }
+    thead th.num, tbody td.num { text-align: right; }
+    tbody td {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.92rem;
+      vertical-align: middle;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #fbfbfa; }
+    .emp-name { font-weight: 550; }
+    tfoot td {
+      padding: 12px 16px;
+      font-weight: 600;
+      border-top: 2px solid var(--line);
+    }
+    .payslip-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.85rem;
+      white-space: nowrap;
+    }
+    .payslip-link:hover { text-decoration: underline; }
+    .empty {
+      padding: 28px 16px;
+      color: var(--muted);
+      text-align: center;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Payroll Summary</h1>
+      <a class="back" href="/admin/attendance/payrollrun/">&larr; Back to admin</a>
+    </header>
+    <p class="sub">{{ run_count }} employee{{ run_count|pluralize }} paid for {{ month_year }}.</p>
+
+    {% if messages %}
+      <div class="messages">
+        {% for message in messages %}
+          <div class="msg {{ message.tags }}">{{ message }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <div class="toolbar">
+      <form method="get" class="month-picker">
+        <label for="id_month">Month</label>
+        <input type="month" id="id_month" name="month" value="{{ month_year }}">
+        <button type="submit">Go</button>
+      </form>
+      {% if runs %}
+        <a class="btn primary" href="{% url 'payroll_csv_export' month_year %}">Export CSV</a>
+      {% endif %}
+      <a class="btn" href="{% url 'run_payroll' %}?month={{ month_year }}">Run Payroll</a>
+    </div>
+
+    <div class="card">
+      {% if runs %}
+        <table>
+          <thead>
+            <tr>
+              <th>Employee</th>
+              <th class="num">Attendance %</th>
+              <th class="num">Gross</th>
+              <th class="num">Advances</th>
+              <th class="num">Net</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for run in runs %}
+              <tr>
+                <td class="emp-name">{{ run.employee.name }}</td>
+                <td class="num">{{ run.attendance_pct }}%</td>
+                <td class="num">{{ run.gross_salary }}</td>
+                <td class="num">{{ run.total_advances }}</td>
+                <td class="num">{{ run.net_salary }}</td>
+                <td><a class="payslip-link" href="{% url 'payslip_pdf' run.id %}">Payslip &darr;</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="4">Total net pay</td>
+              <td class="num">{{ total_net }}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      {% else %}
+        <div class="empty">
+          No payroll run for {{ month_year }} yet.
+          <a class="payslip-link" href="{% url 'run_payroll' %}?month={{ month_year }}">Run it now</a>.
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

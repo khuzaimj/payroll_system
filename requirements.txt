@@ -1,0 +1,9 @@
+django>=6.0
+django-import-export>=4.0   # used starting Phase 3, for optional Excel bulk-import of attendance
+xhtml2pdf>=0.2.16           # Phase 5.2 -- renders individual payslips to PDF from an HTML template
+whitenoise>=6.12            # Phase 9.2 -- serves static files with DEBUG=False in the packaged desktop app
+waitress>=3.0               # Phase 9.3 -- production WSGI server used by the desktop launcher (runs on Windows, unlike gunicorn)
+pywebview>=6.0               # Phase 9.3 -- the native window the desktop app opens (only actually usable on a real desktop, not this dev environment)
+tzdata>=2024.1               # Phase 9.4 -- REQUIRED on Windows: Python's zoneinfo has no IANA tz database of its own there (Linux/macOS have one system-wide, Windows doesn't). Without this, the app crashes on startup with an Internal Server Error the moment anything touches a timezone -- which includes xhtml2pdf's PDF-signing dependency, at import time, before a single request is even served.
+# pyinstaller>=6.0, <7.0     # Phase 9.4 -- build-time only (packages the app into a .exe), not needed to just run it -- see requirements-build.txt
+# psycopg2-binary          # uncomment if you switch from SQLite to PostgreSQL (Phase 1.5)

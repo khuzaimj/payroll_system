@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { size: A4; margin: 2.2cm; }
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      color: #1c1e21;
+      font-size: 11pt;
+    }
+    .title {
+      font-size: 18pt;
+      font-weight: bold;
+      margin-bottom: 2px;
+    }
+    .subtitle {
+      color: #6b7280;
+      font-size: 10pt;
+      margin-bottom: 24px;
+    }
+    table.meta {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 20px;
+    }
+    table.meta td {
+      padding: 3px 0;
+      font-size: 10.5pt;
+    }
+    table.meta td.label {
+      color: #6b7280;
+      width: 140px;
+    }
+    table.lines {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+    }
+    table.lines th {
+      text-align: left;
+      font-size: 9pt;
+      text-transform: uppercase;
+      color: #6b7280;
+      border-bottom: 1px solid #999;
+      padding: 6px 4px;
+    }
+    table.lines th.num, table.lines td.num {
+      text-align: right;
+    }
+    table.lines td {
+      padding: 7px 4px;
+      border-bottom: 1px solid #e3e5e8;
+      font-size: 10.5pt;
+    }
+    table.lines tr.total td {
+      border-top: 2px solid #1c1e21;
+      border-bottom: none;
+      font-weight: bold;
+      font-size: 12pt;
+      padding-top: 10px;
+    }
+    .footnote {
+      margin-top: 32px;
+      font-size: 8.5pt;
+      color: #6b7280;
+    }
+  </style>
+</head>
+<body>
+  <div class="title">Payslip</div>
+  <div class="subtitle">For the period {{ run.month_year }}</div>
+
+  <table class="meta">
+    <tr>
+      <td class="label">Employee</td>
+      <td>{{ run.employee.name }}</td>
+    </tr>
+    <tr>
+      <td class="label">Pay period</td>
+      <td>{{ run.month_year }}</td>
+    </tr>
+    <tr>
+      <td class="label">Scheduled hours</td>
+      <td>{{ run.total_scheduled_hours }}</td>
+    </tr>
+    <tr>
+      <td class="label">Hours worked</td>
+      <td>{{ run.total_worked_hours }}</td>
+    </tr>
+    <tr>
+      <td class="label">Attendance</td>
+      <td>{{ run.attendance_pct }}%</td>
+    </tr>
+  </table>
+
+  <table class="lines">
+    <thead>
+      <tr>
+        <th>Item</th>
+        <th class="num">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Gross salary ({{ run.attendance_pct }}% of monthly salary)</td>
+        <td class="num">{{ run.gross_salary }}</td>
+      </tr>
+      <tr>
+        <td>Advances deducted (this period)</td>
+        <td class="num">-{{ run.total_advances }}</td>
+      </tr>
+      <tr class="total">
+        <td>Net salary</td>
+        <td class="num">{{ run.net_salary }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="footnote">
+    Generated from payroll records — questions about this payslip should
+    go to HR/admin.
+  </div>
+</body>
+</html>

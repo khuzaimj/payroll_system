@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set Up Payroll System</title>
+  <style>
+    :root {
+      --ink: #1c1e21;
+      --muted: #6b7280;
+      --line: #e3e5e8;
+      --accent: #2f5d50;
+      --accent-light: #eaf1ee;
+      --bg: #f7f7f5;
+      --danger: #b3261e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 32px;
+      margin: 20px;
+    }
+    h1 { font-size: 1.3rem; margin: 0 0 4px; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 24px; line-height: 1.5; }
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 1rem;
+    }
+    .errorlist {
+      list-style: none;
+      margin: 6px 0 0;
+      padding: 0;
+      color: var(--danger);
+      font-size: 0.8rem;
+    }
+    button.submit {
+      width: 100%;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-size: 1rem;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+    button.submit:hover { background: #26463c; }
+    .hint {
+      margin-top: 16px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Welcome — first-time setup</h1>
+    <p class="sub">
+      This is a first launch: no admin account exists yet. Create one now
+      — you'll use it to log in every time after this.
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <div class="field">
+        <label for="{{ form.username.id_for_label }}">Username</label>
+        {{ form.username }}
+        {{ form.username.errors }}
+      </div>
+      <div class="field">
+        <label for="{{ form.password.id_for_label }}">Password</label>
+        {{ form.password }}
+        {{ form.password.errors }}
+      </div>
+      <div class="field">
+        <label for="{{ form.password_confirm.id_for_label }}">Confirm password</label>
+        {{ form.password_confirm }}
+        {{ form.password_confirm.errors }}
+      </div>
+      <button type="submit" class="submit">Create Admin Account</button>
+    </form>
+    <p class="hint">
+      At least 8 characters. Keep this password somewhere safe — it
+      controls access to every employee's salary data.
+    </p>
+  </div>
+</body>
+</html>
