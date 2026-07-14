@@ -1,4 +1,4 @@
-import csv
+import calendar
 import io
 from datetime import date as date_cls
 from datetime import datetime
@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login as auth_login
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -16,8 +17,10 @@ from django.urls import reverse
 from xhtml2pdf import pisa
 
 from .forms import DailyAttendanceEntryFormSet
-from .models import Attendance, Employee, PayrollRun
-from .payroll import InvalidMonthYear, run_payroll_for_month
+from .models import Attendance, Employee, OvertimeEntry, PayrollRun
+from .payroll import (
+    InvalidMonthYear, calculate_overtime_pay, run_payroll_for_month,
+)
 
 User = get_user_model()
 
@@ -58,26 +61,27 @@ def daily_entry(request):
 
         if formset.is_valid():
             saved, cleared = 0, 0
-            for form in formset:
-                employee_id = form.cleaned_data.get('employee_id')
-                if employee_id is None:
-                    continue
-                actual_in = form.cleaned_data.get('actual_in')
-                actual_out = form.cleaned_data.get('actual_out')
+            with transaction.atomic():
+                for form in formset:
+                    employee_id = form.cleaned_data.get('employee_id')
+                    if employee_id is None:
+                        continue
+                    actual_in = form.cleaned_data.get('actual_in')
+                    actual_out = form.cleaned_data.get('actual_out')
 
-                if actual_in or actual_out:
-                    Attendance.objects.update_or_create(
-                        employee_id=employee_id,
-                        work_date=entry_date,
-                        defaults={'actual_in': actual_in, 'actual_out': actual_out},
-                    )
-                    saved += 1
-                else:
-                    deleted, _ = Attendance.objects.filter(
-                        employee_id=employee_id, work_date=entry_date,
-                    ).delete()
-                    if deleted:
-                        cleared += 1
+                    if actual_in or actual_out:
+                        Attendance.objects.update_or_create(
+                            employee_id=employee_id,
+                            work_date=entry_date,
+                            defaults={'actual_in': actual_in, 'actual_out': actual_out},
+                        )
+                        saved += 1
+                    else:
+                        deleted, _ = Attendance.objects.filter(
+                            employee_id=employee_id, work_date=entry_date,
+                        ).delete()
+                        if deleted:
+                            cleared += 1
 
             summary = f"Saved attendance for {saved} employee(s) on {entry_date}."
             if cleared:
@@ -113,23 +117,123 @@ def daily_entry(request):
     return render(request, 'attendance/daily_entry.html', context)
 
 
+
+
+
+@staff_member_required
+def overtime_summary(request):
+    """
+    Every employee's overtime for one chosen month, at a glance, with
+    links through to a printable overtime slip.
+    """
+    month_year = _valid_month_year(request.GET.get('month')) or date_cls.today().strftime('%Y-%m')
+    entries = list(
+        OvertimeEntry.objects.filter(month_year=month_year)
+        .select_related('employee')
+        .order_by('employee__name')
+    )
+    rows = [{'entry': entry, 'calc': calculate_overtime_pay(entry.employee, entry.month_year, entry.hours)}
+            for entry in entries]
+    total_pay = sum((row['calc']['overtime_pay'] for row in rows), Decimal('0'))
+    context = {
+        'month_year': month_year,
+        'rows': rows,
+        'row_count': len(rows),
+        'total_pay': total_pay,
+    }
+    return render(request, 'attendance/overtime_summary.html', context)
+
+
+@staff_member_required
+def overtime_slip_pdf(request, entry_id):
+    """A printable/downloadable overtime slip for one OvertimeEntry."""
+    entry = get_object_or_404(OvertimeEntry.objects.select_related('employee'), pk=entry_id)
+    calc = calculate_overtime_pay(entry.employee, entry.month_year, entry.hours)
+    html = render_to_string('attendance/overtime_slip.html', {'entry': entry, 'calc': calc})
+
+    pdf_buffer = io.BytesIO()
+    result = pisa.CreatePDF(src=html, dest=pdf_buffer)
+    if result.err:
+        return HttpResponse('Could not generate overtime slip PDF.', status=500)
+
+    safe_name = entry.employee.name.replace(' ', '_')
+    filename = f"overtime_{safe_name}_{entry.month_year}.pdf"
+    response = HttpResponse(pdf_buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+_GROUP_ORDER = {Employee.CASUAL: 0, Employee.PERMANENT: 1}
+_ZERO_MONEY_KEYS = ('amount', 'advance', 'loan_installment', 'eobi', 'net_payable')
+
+
+def _zero_money_totals():
+    return {key: Decimal('0') for key in _ZERO_MONEY_KEYS}
+
+
+def _add_run_to_totals(totals, run):
+    totals['amount'] += run.amount
+    totals['advance'] += run.advance
+    totals['loan_installment'] += run.loan_installment
+    totals['eobi'] += run.eobi
+    totals['net_payable'] += run.net_payable
+
+
 @staff_member_required
 def payroll_summary(request):
     """
-    Step 5.1: every employee's payroll for one chosen month, at a glance,
-    with links through to a printable payslip (Step 5.2) or a CSV export
-    of the whole month (Step 5.3).
+    Every employee's payroll for one chosen month, grouped by Branch,
+    then by Casual/Temporary vs Permanent within each Branch, each
+    sub-group subtotaled.
     """
     month_year = _valid_month_year(request.GET.get('month')) or date_cls.today().strftime('%Y-%m')
     runs = list(
         PayrollRun.objects.filter(month_year=month_year)
-        .select_related('employee')
+        .select_related('employee', 'employee__branch')
         .order_by('employee__name')
     )
-    total_net = sum((r.net_salary for r in runs), Decimal('0'))
+
+    branches_by_key = {}
+    branch_order = []
+    for run in runs:
+        branch = run.employee.branch
+        branch_key = branch.id if branch else None
+        if branch_key not in branches_by_key:
+            branches_by_key[branch_key] = {
+                'name': branch.name if branch else 'No Branch Assigned',
+                'groups_by_type': {},
+                'general_total': _zero_money_totals(),
+            }
+            branch_order.append(branch_key)
+        branch_entry = branches_by_key[branch_key]
+
+        emp_type = run.employee.employment_type
+        if emp_type not in branch_entry['groups_by_type']:
+            branch_entry['groups_by_type'][emp_type] = {
+                'label': dict(Employee.EMPLOYMENT_TYPE_CHOICES).get(emp_type, emp_type),
+                'type_key': emp_type,
+                'runs': [],
+                'subtotal': _zero_money_totals(),
+            }
+        group = branch_entry['groups_by_type'][emp_type]
+        group['runs'].append(run)
+        _add_run_to_totals(group['subtotal'], run)
+        _add_run_to_totals(branch_entry['general_total'], run)
+
+    branches = []
+    for branch_key in branch_order:
+        branch_entry = branches_by_key[branch_key]
+        branch_entry['groups'] = sorted(
+            branch_entry['groups_by_type'].values(),
+            key=lambda g: _GROUP_ORDER.get(g['type_key'], 99),
+        )
+        del branch_entry['groups_by_type']
+        branches.append(branch_entry)
+
+    total_net = sum((r.net_payable for r in runs), Decimal('0'))
     context = {
         'month_year': month_year,
-        'runs': runs,
+        'branches': branches,
         'run_count': len(runs),
         'total_net': total_net,
     }
@@ -138,9 +242,37 @@ def payroll_summary(request):
 
 @staff_member_required
 def payslip_pdf(request, run_id):
-    """Step 5.2: a printable/downloadable payslip for one PayrollRun."""
-    run = get_object_or_404(PayrollRun.objects.select_related('employee'), pk=run_id)
-    html = render_to_string('attendance/payslip.html', {'run': run})
+    """
+    A printable/downloadable payslip for one PayrollRun, in the
+    terse layout confirmed cell-for-cell from June_2026.xlsx's
+    Salary Slip tabs.
+    """
+    run = get_object_or_404(PayrollRun.objects.select_related('employee', 'employee__branch'), pk=run_id)
+    year, month = run.month_year.split('-')
+    month_label = f"{calendar.month_name[int(month)]} {year}"
+
+    # "Serial #" on the sample sheet is each employee's row position within
+    # their Unit + employment-type group's printed list for that month
+    # (e.g. 'Salary Sheet'!A7) -- not a stored ID. Reconstruct it the same
+    # way: position within that group, ordered by name, for this month_year.
+    group_ids = list(
+        PayrollRun.objects.filter(
+            month_year=run.month_year,
+            employee__branch=run.employee.branch,
+            employee__employment_type=run.employee.employment_type,
+        )
+        .order_by('employee__name')
+        .values_list('employee_id', flat=True)
+    )
+    serial_number = group_ids.index(run.employee_id) + 1 if run.employee_id in group_ids else run.employee_id
+
+    context = {
+        'run': run,
+        'month_label': month_label,
+        'generated_date': date_cls.today(),
+        'serial_number': serial_number,
+    }
+    html = render_to_string('attendance/payslip.html', context)
 
     pdf_buffer = io.BytesIO()
     result = pisa.CreatePDF(src=html, dest=pdf_buffer)
@@ -155,38 +287,11 @@ def payslip_pdf(request, run_id):
 
 
 @staff_member_required
-def payroll_csv_export(request, month_year):
-    """Step 5.3: the whole month's payroll table as a CSV download."""
-    month_year = _valid_month_year(month_year) or month_year
-    runs = (
-        PayrollRun.objects.filter(month_year=month_year)
-        .select_related('employee')
-        .order_by('employee__name')
-    )
-
-    response = HttpResponse(content_type='text/csv')
-    response['Content-Disposition'] = f'attachment; filename="payroll_{month_year}.csv"'
-
-    writer = csv.writer(response)
-    writer.writerow([
-        'Employee', 'Month', 'Scheduled Hours', 'Worked Hours',
-        'Attendance %', 'Gross Salary', 'Advances', 'Net Salary',
-    ])
-    for r in runs:
-        writer.writerow([
-            r.employee.name, r.month_year, r.total_scheduled_hours, r.total_worked_hours,
-            r.attendance_pct, r.gross_salary, r.total_advances, r.net_salary,
-        ])
-    return response
-
-
-@staff_member_required
 def run_payroll_view(request):
     """
-    Step 9.1: the in-app equivalent of `manage.py run_payroll` -- a
-    packaged desktop app has no terminal, so this needs to be reachable
-    as a page/button instead. Shares run_payroll_for_month() with the
-    management command so the payroll math only lives in one place.
+    The in-app payroll runner -- shares run_payroll_for_month()
+    with a management command so the payroll math only lives in
+    one place.
     """
     prefill_month = request.GET.get('month') or date_cls.today().strftime('%Y-%m')
 
@@ -208,6 +313,8 @@ def run_payroll_view(request):
             )
             if result['skipped_not_yet_joined']:
                 summary += f" {result['skipped_not_yet_joined']} skipped (joined after this month)."
+            if result['skipped_locked']:
+                summary += f" {result['skipped_locked']} skipped (locked -- already finalized)."
             messages.success(request, summary)
         return redirect(f"{reverse('payroll_summary')}?month={result['month_year']}")
 

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { size: A4; margin: 2.2cm; }
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      color: #1c1e21;
+      font-size: 11pt;
+    }
+    .title {
+      font-size: 18pt;
+      font-weight: bold;
+      text-decoration: underline;
+      text-align: center;
+      margin-bottom: 2px;
+    }
+    .subtitle {
+      color: #6b7280;
+      font-size: 10.5pt;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+    table.meta {
+      width: 100%;
+      border-collapse: collapse;
+      border-bottom: 2px solid #1c1e21;
+      padding-bottom: 8px;
+      margin-bottom: 20px;
+    }
+    table.meta td {
+      padding: 3px 0;
+      font-size: 13pt;
+    }
+    table.meta td.rate {
+      text-align: right;
+      font-weight: bold;
+    }
+    table.meta td.rate .at {
+      color: #6b7280;
+      font-weight: normal;
+      margin-right: 12px;
+    }
+    table.formula {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 28px 0;
+    }
+    table.formula td {
+      font-size: 12.5pt;
+      padding: 4px 6px;
+    }
+    table.formula td.label {
+      color: #6b7280;
+      width: 90px;
+    }
+    table.formula td.num {
+      text-align: center;
+      width: 70px;
+    }
+    table.formula td.op {
+      text-align: center;
+      color: #6b7280;
+      width: 30px;
+    }
+    table.formula td.unit {
+      color: #6b7280;
+      padding-left: 8px;
+    }
+    .note {
+      font-size: 9.5pt;
+      color: #6b7280;
+      font-style: italic;
+      margin-top: -10px;
+      margin-bottom: 18px;
+    }
+    table.basis {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+      font-size: 9pt;
+      color: #6b7280;
+    }
+    table.basis td { padding: 2px 0; }
+    table.basis td.label { width: 220px; }
+    .amount-row {
+      border-top: 1px solid #999;
+      border-bottom: 1px solid #999;
+      padding: 10px 0;
+      text-align: right;
+      font-size: 16pt;
+      font-weight: bold;
+      margin-bottom: 40px;
+    }
+    .amount-row .unit {
+      font-size: 11pt;
+      font-weight: normal;
+      color: #6b7280;
+      margin-left: 6px;
+    }
+    table.sign {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 50px;
+    }
+    table.sign td {
+      width: 50%;
+      padding-top: 30px;
+      border-top: 1px solid #1c1e21;
+      font-size: 9.5pt;
+      color: #6b7280;
+    }
+    table.sign tr td:last-child { padding-left: 40%; }
+  </style>
+</head>
+<body>
+  <div class="title">Overtime</div>
+  <div class="subtitle">For the period {{ entry.month_year }}</div>
+
+  <table class="meta">
+    <tr>
+      <td>{{ entry.employee.name }}</td>
+      <td class="rate"><span class="at">@</span>{{ entry.employee.monthly_salary }}</td>
+    </tr>
+  </table>
+
+  <table class="formula">
+    <tr>
+      <td class="label">Overtime:</td>
+      <td class="num">{{ calc.overtime_hours }}</td>
+      <td class="op">x</td>
+      <td class="num">{{ calc.multiplier }}</td>
+      <td class="op">=</td>
+      <td class="num">{{ calc.weighted_hours }}</td>
+      <td class="unit">Hrs</td>
+    </tr>
+  </table>
+
+  {% if entry.note %}
+    <div class="note">{{ entry.note }}</div>
+  {% endif %}
+
+  <table class="basis">
+    <tr>
+      <td class="label">Hourly rate basis</td>
+      <td>monthly salary &divide; ({{ calc.days_in_month }} days &times; {{ calc.hours_per_day }} shift hrs/day) = {{ calc.hourly_rate }}/hr</td>
+    </tr>
+  </table>
+
+  <div class="amount-row">
+    {{ calc.overtime_pay }}<span class="unit">/-</span>
+  </div>
+
+  <table class="sign">
+    <tr>
+      <td>Prepared by</td>
+      <td>Checked by</td>
+    </tr>
+  </table>
+</body>
+</html>

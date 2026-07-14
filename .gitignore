@@ -28,6 +28,9 @@ db.sqlite3
 staticfiles/
 media/
 
+# Environment
+.env
+
 # IDEs
 .idea/
 .vscode/

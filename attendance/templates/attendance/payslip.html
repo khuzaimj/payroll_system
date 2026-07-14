@@ -3,123 +3,114 @@
 <head>
   <meta charset="utf-8">
   <style>
-    @page { size: A4; margin: 2.2cm; }
+    @page { size: A4; margin: 2.5cm; }
     body {
       font-family: Helvetica, Arial, sans-serif;
       color: #1c1e21;
       font-size: 11pt;
     }
     .title {
-      font-size: 18pt;
+      font-size: 15pt;
       font-weight: bold;
+      text-align: center;
+      letter-spacing: 1px;
       margin-bottom: 2px;
     }
     .subtitle {
-      color: #6b7280;
-      font-size: 10pt;
-      margin-bottom: 24px;
+      text-align: center;
+      font-size: 11pt;
+      margin-bottom: 18px;
     }
     table.meta {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 20px;
+      margin-bottom: 4px;
     }
     table.meta td {
+      padding: 2px 0;
+      font-size: 10.5pt;
+      vertical-align: top;
+    }
+    table.meta td.right {
+      text-align: right;
+    }
+    .row {
       padding: 3px 0;
       font-size: 10.5pt;
-    }
-    table.meta td.label {
-      color: #6b7280;
-      width: 140px;
     }
     table.lines {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 8px;
-    }
-    table.lines th {
-      text-align: left;
-      font-size: 9pt;
-      text-transform: uppercase;
-      color: #6b7280;
-      border-bottom: 1px solid #999;
-      padding: 6px 4px;
-    }
-    table.lines th.num, table.lines td.num {
-      text-align: right;
+      margin-top: 14px;
     }
     table.lines td {
-      padding: 7px 4px;
-      border-bottom: 1px solid #e3e5e8;
+      padding: 4px 0;
       font-size: 10.5pt;
     }
-    table.lines tr.total td {
-      border-top: 2px solid #1c1e21;
-      border-bottom: none;
+    table.lines td.num {
+      text-align: right;
+    }
+    table.lines td.indent {
+      padding-left: 24px;
+    }
+    .less-header {
       font-weight: bold;
-      font-size: 12pt;
       padding-top: 10px;
     }
-    .footnote {
-      margin-top: 32px;
-      font-size: 8.5pt;
-      color: #6b7280;
+    .net-row td {
+      border-top: 1.5px solid #1c1e21;
+      font-weight: bold;
+      font-size: 11.5pt;
+      padding-top: 8px;
+    }
+    .signature {
+      margin-top: 60px;
+      text-align: right;
+      font-size: 10.5pt;
     }
   </style>
 </head>
 <body>
-  <div class="title">Payslip</div>
-  <div class="subtitle">For the period {{ run.month_year }}</div>
+  <div class="title">SALARY SLIP</div>
+  <div class="subtitle">Salary for the Month of {{ month_label }}</div>
 
   <table class="meta">
     <tr>
-      <td class="label">Employee</td>
-      <td>{{ run.employee.name }}</td>
-    </tr>
-    <tr>
-      <td class="label">Pay period</td>
-      <td>{{ run.month_year }}</td>
-    </tr>
-    <tr>
-      <td class="label">Scheduled hours</td>
-      <td>{{ run.total_scheduled_hours }}</td>
-    </tr>
-    <tr>
-      <td class="label">Hours worked</td>
-      <td>{{ run.total_worked_hours }}</td>
-    </tr>
-    <tr>
-      <td class="label">Attendance</td>
-      <td>{{ run.attendance_pct }}%</td>
+      <td>Serial #: {{ serial_number }}</td>
+      <td class="right">Date: {{ generated_date }}</td>
     </tr>
   </table>
+
+  <div class="row">Name: {{ run.employee.name }}</div>
+  <div class="row">Salary @ {{ run.rate }}/-</div>
+  <div class="row">No. of Days &amp; Hours: {{ run.days }} - {{ run.hours }}</div>
 
   <table class="lines">
-    <thead>
-      <tr>
-        <th>Item</th>
-        <th class="num">Amount</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>Gross salary ({{ run.attendance_pct }}% of monthly salary)</td>
-        <td class="num">{{ run.gross_salary }}</td>
-      </tr>
-      <tr>
-        <td>Advances deducted (this period)</td>
-        <td class="num">-{{ run.total_advances }}</td>
-      </tr>
-      <tr class="total">
-        <td>Net salary</td>
-        <td class="num">{{ run.net_salary }}</td>
-      </tr>
-    </tbody>
+    <tr>
+      <td>Total Salary:</td>
+      <td class="num">Rs. {{ run.amount }}</td>
+    </tr>
+    <tr>
+      <td class="less-header" colspan="2">LESS:</td>
+    </tr>
+    <tr>
+      <td class="indent">Advance:</td>
+      <td class="num">{{ run.advance }}</td>
+    </tr>
+    <tr>
+      <td class="indent">Monthly Installment:</td>
+      <td class="num">{{ run.loan_installment }}</td>
+    </tr>
+    <tr>
+      <td class="indent">EOBI:</td>
+      <td class="num">{{ run.eobi }}</td>
+    </tr>
+    <tr class="net-row">
+      <td>Net Salary Payable:</td>
+      <td class="num">{{ run.net_payable }}</td>
+    </tr>
   </table>
 
-  <div class="footnote">
-    Generated from payroll records — questions about this payslip should
-    go to HR/admin.
-  </div>
+  <div class="signature">Accountant</div>
 </body>
 </html>

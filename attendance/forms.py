@@ -25,12 +25,15 @@ class DailyAttendanceEntryForm(forms.Form):
         cleaned = super().clean()
         actual_in = cleaned.get('actual_in')
         actual_out = cleaned.get('actual_out')
-        if actual_in and actual_out and actual_out <= actual_in and actual_out != actual_in:
+        if actual_in and actual_out and actual_out <= actual_in:
             # Same-clock-time-or-earlier out time almost always means an
             # overnight shift wasn't intended here, or a typo — Phase 0.3
             # decides how overnight shifts should really be modeled, but
             # for the plain daily-entry grid we flag it rather than
-            # silently accepting a negative/zero duration.
+            # silently accepting a negative/zero duration (identical in/out
+            # times included -- that's a zero-duration day, not a real
+            # 24-hour shift, and is exactly as likely to be a mistake as a
+            # negative one).
             self.add_error(
                 'actual_out',
                 "Out time is not after in time. If this is an overnight "

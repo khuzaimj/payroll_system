@@ -7,5 +7,6 @@ urlpatterns = [
     path('payroll/summary/', views.payroll_summary, name='payroll_summary'),
     path('payroll/run/', views.run_payroll_view, name='run_payroll'),
     path('payroll/payslip/<int:run_id>/', views.payslip_pdf, name='payslip_pdf'),
-    path('payroll/export/<str:month_year>/', views.payroll_csv_export, name='payroll_csv_export'),
+    path('overtime/summary/', views.overtime_summary, name='overtime_summary'),
+    path('overtime/slip/<int:entry_id>/', views.overtime_slip_pdf, name='overtime_slip_pdf'),
 ]

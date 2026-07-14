@@ -163,6 +163,7 @@ def run_client_mode(config):
         return
 
     import webview
+    webview.settings['ALLOW_DOWNLOADS'] = True
 
     webview.create_window(
         'Payroll System',
@@ -190,6 +191,7 @@ def run_standalone_mode(config):
         raise RuntimeError('Server did not start in time.')
 
     import webview
+    webview.settings['ALLOW_DOWNLOADS'] = True
 
     webview.create_window(
         'Payroll System',

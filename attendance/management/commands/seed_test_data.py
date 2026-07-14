@@ -4,7 +4,9 @@ from datetime import date, time
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from attendance.models import Advance, Attendance, Employee
+from attendance.models import (
+    Advance, Attendance, Employee, Loan, OvertimeEntry, PayrollRun,
+)
 
 
 class Command(BaseCommand):
@@ -30,8 +32,10 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--wipe', action='store_true',
-            help="Delete all existing '[TEST]'-prefixed employees (and their attendance/advances/payroll "
-                 "rows, via cascade) before seeding again. Safe to combine with a fresh run.",
+            help="Delete all existing '[TEST]'-prefixed employees and their attendance/advances/loans/"
+                 "overtime/payroll rows before seeding again (Employee's related rows use on_delete=PROTECT "
+                 "in production to stop accidental data loss, so this explicitly clears the dependent rows "
+                 "itself rather than relying on cascade). Safe to combine with a fresh run.",
         )
 
     def handle(self, *args, **options):
@@ -48,7 +52,14 @@ class Command(BaseCommand):
         _, days_in_month = calendar.monthrange(year, month)
 
         if options['wipe']:
-            deleted, _ = Employee.objects.filter(name__startswith='[TEST]').delete()
+            test_employees = Employee.objects.filter(name__startswith='[TEST]')
+            test_ids = list(test_employees.values_list('id', flat=True))
+            deleted = 0
+            for model in (Attendance, Advance, Loan, OvertimeEntry, PayrollRun):
+                count, _ = model.objects.filter(employee_id__in=test_ids).delete()
+                deleted += count
+            emp_deleted, _ = test_employees.delete()
+            deleted += emp_deleted
             self.stdout.write(self.style.WARNING(f"Wiped {deleted} existing [TEST] record(s)."))
 
         if Employee.objects.filter(name__startswith='[TEST]').exists():
@@ -71,8 +82,11 @@ class Command(BaseCommand):
                 monthly_salary=50000, join_date=date(2025, 1, 1),
             )
             for day in range(1, days_in_month + 1):
+                d = date(year, month, day)
+                if d.weekday() == 6:
+                    continue  # Sunday -- no one clocks in; credited automatically as a free day.
                 Attendance.objects.create(
-                    employee=perfect, work_date=date(year, month, day),
+                    employee=perfect, work_date=d,
                     actual_in=time(9, 0), actual_out=time(17, 0),
                 )
 
@@ -81,10 +95,13 @@ class Command(BaseCommand):
                 monthly_salary=40000, join_date=date(2025, 1, 1),
             )
             for day in range(1, days_in_month + 1):
+                d = date(year, month, day)
+                if d.weekday() == 6:
+                    continue  # Sunday -- no one clocks in; credited automatically as a free day.
                 if day % 5 == 0:
                     continue  # no Attendance row at all -- a genuine no-show
                 Attendance.objects.create(
-                    employee=absentee, work_date=date(year, month, day),
+                    employee=absentee, work_date=d,
                     actual_in=time(9, 0), actual_out=time(17, 0),
                 )
 
@@ -94,6 +111,8 @@ class Command(BaseCommand):
             )
             for day in range(1, days_in_month + 1):
                 d = date(year, month, day)
+                if d.weekday() == 6:
+                    continue  # Sunday -- no one clocks in; credited automatically as a free day.
                 if day == min(10, days_in_month):
                     Attendance.objects.create(employee=mixed, work_date=d, actual_in=time(9, 0), actual_out=time(20, 0))  # overtime, should cap
                 elif day == min(15, days_in_month):
@@ -108,8 +127,11 @@ class Command(BaseCommand):
                 monthly_salary=36000, join_date=date(year, month, join_day),
             )
             for day in range(join_day, days_in_month + 1):
+                d = date(year, month, day)
+                if d.weekday() == 6:
+                    continue  # Sunday -- no one clocks in; credited automatically as a free day.
                 Attendance.objects.create(
-                    employee=joiner, work_date=date(year, month, day),
+                    employee=joiner, work_date=d,
                     actual_in=time(9, 0), actual_out=time(17, 0),
                 )
 
@@ -128,10 +150,20 @@ class Command(BaseCommand):
             f"Now run: python manage.py run_payroll {month_year}"
         ))
         self.stdout.write(
-            "Expected results to check by hand: Perfect Attendance -> 100%. "
-            "Some Absences -> ~80.6% (6 no-show days out of the month). "
-            "Late Arrival + Overtime -> just under 100% (overtime day capped, late day docked). "
-            "Mid-Month Joiner -> 100% (only scored from their join date). "
-            "Overnight Shift, Zero Attendance -> 0%. "
-            "Inactive (Left Company) -> excluded unless you pass --include-inactive to run_payroll."
+            "Expected results to check by hand on each PayrollRun's days/hours/net_payable "
+            "(there's no attendance-percentage figure in this app -- check the Payroll Summary "
+            "or each payslip instead): "
+            "Perfect Attendance -> days == every calendar day in the month (worked weekdays/"
+            "Saturdays plus free Sundays auto-credited), 0 leftover hours. "
+            "Some Absences -> days short by the no-show weekdays/Saturdays (a no-show also "
+            "forfeits that week's Sunday credit if it's the Saturday, or if there are 2+ "
+            "no-shows that week -- so the shortfall can be a bit more than the raw no-show count). "
+            "Late Arrival + Overtime -> the late day is docked 2 hours; the long day is capped "
+            "at scheduled hours (no extra credit) -- overtime pay for this employee is tracked "
+            "separately via OvertimeEntry, not through this Attendance-based run; also carries a "
+            "mid-month Advance, so net_payable should be visibly lower than amount. "
+            "Mid-Month Joiner -> days only counted from their join date onward, not the full month. "
+            "Overnight Shift, Zero Attendance -> a total no-show: 0 worked days/hours (Sundays "
+            "still auto-credited as free). "
+            "Inactive (Left Company) -> excluded unless you pass --include-inactive."
         )

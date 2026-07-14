@@ -21,7 +21,7 @@
       color: var(--ink);
     }
     .wrap {
-      max-width: 920px;
+      max-width: 980px;
       margin: 0 auto;
       padding: 32px 20px 80px;
     }
@@ -93,11 +93,20 @@
     }
     a.btn.primary:hover { background: #26463c; }
 
+    .unit-block {
+      margin-bottom: 28px;
+    }
+    .unit-title {
+      font-size: 1.1rem;
+      font-weight: 650;
+      margin: 0 0 10px;
+    }
     .card {
       background: #fff;
       border: 1px solid var(--line);
       border-radius: 12px;
       overflow: hidden;
+      margin-bottom: 10px;
     }
     table { width: 100%; border-collapse: collapse; }
     thead th {
@@ -110,7 +119,7 @@
       border-bottom: 1px solid var(--line);
       background: #fafafa;
     }
-    thead th.num, tbody td.num { text-align: right; }
+    thead th.num, tbody td.num, tfoot td.num { text-align: right; }
     tbody td {
       padding: 10px 16px;
       border-bottom: 1px solid var(--line);
@@ -120,10 +129,32 @@
     tbody tr:last-child td { border-bottom: none; }
     tbody tr:hover { background: #fbfbfa; }
     .emp-name { font-weight: 550; }
-    tfoot td {
-      padding: 12px 16px;
+    .group-label {
+      padding: 10px 16px;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      background: #f2f2ef;
+      border-bottom: 1px solid var(--line);
+    }
+    tfoot.subtotal td {
+      padding: 10px 16px;
       font-weight: 600;
       border-top: 2px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: #fafafa;
+    }
+    .general-total {
+      display: flex;
+      justify-content: flex-end;
+      gap: 24px;
+      background: var(--accent-light);
+      border: 1px solid #cfe0d8;
+      border-radius: 10px;
+      padding: 12px 18px;
+      font-weight: 650;
+      color: #234a3d;
     }
     .payslip-link {
       color: var(--accent);
@@ -137,6 +168,9 @@
       color: var(--muted);
       text-align: center;
       font-size: 0.9rem;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
     }
   </style>
 </head>
@@ -162,52 +196,75 @@
         <input type="month" id="id_month" name="month" value="{{ month_year }}">
         <button type="submit">Go</button>
       </form>
-      {% if runs %}
-        <a class="btn primary" href="{% url 'payroll_csv_export' month_year %}">Export CSV</a>
-      {% endif %}
       <a class="btn" href="{% url 'run_payroll' %}?month={{ month_year }}">Run Payroll</a>
     </div>
 
-    <div class="card">
-      {% if runs %}
-        <table>
-          <thead>
-            <tr>
-              <th>Employee</th>
-              <th class="num">Attendance %</th>
-              <th class="num">Gross</th>
-              <th class="num">Advances</th>
-              <th class="num">Net</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for run in runs %}
-              <tr>
-                <td class="emp-name">{{ run.employee.name }}</td>
-                <td class="num">{{ run.attendance_pct }}%</td>
-                <td class="num">{{ run.gross_salary }}</td>
-                <td class="num">{{ run.total_advances }}</td>
-                <td class="num">{{ run.net_salary }}</td>
-                <td><a class="payslip-link" href="{% url 'payslip_pdf' run.id %}">Payslip &darr;</a></td>
-              </tr>
-            {% endfor %}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="4">Total net pay</td>
-              <td class="num">{{ total_net }}</td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-      {% else %}
-        <div class="empty">
-          No payroll run for {{ month_year }} yet.
-          <a class="payslip-link" href="{% url 'run_payroll' %}?month={{ month_year }}">Run it now</a>.
+    {% if branches %}
+      {% for branch in branches %}
+        <div class="unit-block">
+          <h2 class="unit-title">{{ branch.name }}</h2>
+
+          {% for group in branch.groups %}
+            <div class="card">
+              <table>
+                <thead>
+                  <tr>
+                    <th colspan="8" class="group-label">{{ group.label }}</th>
+                  </tr>
+                  <tr>
+                    <th>Employee</th>
+                    <th class="num">Days</th>
+                    <th class="num">Hours</th>
+                    <th class="num">Amount</th>
+                    <th class="num">Advance</th>
+                    <th class="num">Loan</th>
+                    <th class="num">EOBI</th>
+                    <th class="num">Net Payable</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for run in group.runs %}
+                    <tr>
+                      <td class="emp-name">{{ run.employee.name }}</td>
+                      <td class="num">{{ run.days }}</td>
+                      <td class="num">{{ run.hours }}</td>
+                      <td class="num">{{ run.amount }}</td>
+                      <td class="num">{{ run.advance }}</td>
+                      <td class="num">{{ run.loan_installment }}</td>
+                      <td class="num">{{ run.eobi }}</td>
+                      <td class="num">{{ run.net_payable }}</td>
+                      <td><a class="payslip-link" href="{% url 'payslip_pdf' run.id %}">Payslip &darr;</a></td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+                <tfoot class="subtotal">
+                  <tr>
+                    <td colspan="3">Total ({{ group.label }})</td>
+                    <td class="num">{{ group.subtotal.amount }}</td>
+                    <td class="num">{{ group.subtotal.advance }}</td>
+                    <td class="num">{{ group.subtotal.loan_installment }}</td>
+                    <td class="num">{{ group.subtotal.eobi }}</td>
+                    <td class="num">{{ group.subtotal.net_payable }}</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          {% endfor %}
+
+          <div class="general-total">
+            <span>General Total ({{ branch.name }})</span>
+            <span>{{ branch.general_total.net_payable }}</span>
+          </div>
         </div>
-      {% endif %}
-    </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty">
+        No payroll run for {{ month_year }} yet.
+        <a class="payslip-link" href="{% url 'run_payroll' %}?month={{ month_year }}">Run it now</a>.
+      </div>
+    {% endif %}
   </div>
 </body>
 </html>
