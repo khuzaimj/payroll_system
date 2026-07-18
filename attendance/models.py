@@ -111,11 +111,32 @@ class Employee(models.Model):
         (CASUAL, 'Casual/Temporary'),
     ]
 
+    MONTHLY = 'monthly'
+    WEEKLY = 'weekly'
+    DAILY = 'daily'
+    PAY_FREQUENCY_CHOICES = [
+        (MONTHLY, 'Monthly'),
+        (WEEKLY, 'Weekly'),
+        (DAILY, 'Daily'),
+    ]
+
     name = models.CharField(max_length=200)
+    job_title = models.CharField(
+        max_length=200, blank=True,
+        help_text="Free-text job title, e.g. \"Cashier\" or \"Branch Manager\". Optional.",
+    )
     branch = models.ForeignKey(
         Branch, on_delete=models.PROTECT, related_name='employees',
         null=True, blank=True,
         help_text="Which branch this employee belongs to.",
+    )
+    pay_frequency = models.CharField(
+        max_length=10, choices=PAY_FREQUENCY_CHOICES, default=MONTHLY,
+        help_text="How this employee is paid. Monthly employees are paid through the "
+                  "regular monthly 'Run Payroll' (days/hours split against monthly_salary). "
+                  "Weekly and Daily employees are paid through their own separate payroll "
+                  "runs, using weekly_rate/daily_rate directly -- no days/hours split, no "
+                  "conversion between rates.",
     )
     employment_type = models.CharField(
         max_length=10, choices=EMPLOYMENT_TYPE_CHOICES, default=CASUAL,
@@ -142,7 +163,24 @@ class Employee(models.Model):
     )
     monthly_salary = models.DecimalField(
         max_digits=10, decimal_places=2,
+        null=True, blank=True,
         validators=[MinValueValidator(0)],
+        help_text="Required when pay_frequency is Monthly. Used as-is by the regular "
+                  "monthly payroll run (days/hours split) -- see calculate_pay().",
+    )
+    weekly_rate = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        null=True, blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Required when pay_frequency is Weekly. Paid as-is per weekly payroll "
+                  "run -- no conversion from/to any other rate.",
+    )
+    daily_rate = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        null=True, blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Required when pay_frequency is Daily. Paid as-is per daily payroll "
+                  "run -- no conversion from/to any other rate.",
     )
     join_date = models.DateField(
         help_text="Used in Phase 4.3 so mid-month joiners aren't penalized for days before they joined."
@@ -166,6 +204,33 @@ class Employee(models.Model):
                              "(that's a zero-length shift, not a 24-hour one) "
                              "-- pick a distinct end time.",
             })
+
+        # Each pay_frequency has exactly one rate field that applies to it;
+        # the other two rate fields are irrelevant for this employee and
+        # left blank. No conversion happens between rates -- each is
+        # entered directly, so the field matching pay_frequency must be
+        # filled in.
+        rate_field_by_frequency = {
+            self.MONTHLY: 'monthly_salary',
+            self.WEEKLY: 'weekly_rate',
+            self.DAILY: 'daily_rate',
+        }
+        required_field = rate_field_by_frequency.get(self.pay_frequency)
+        if required_field and getattr(self, required_field) is None:
+            raise ValidationError({
+                required_field: f"Required when pay frequency is "
+                                 f"\"{self.get_pay_frequency_display()}\".",
+            })
+
+    @property
+    def current_rate(self):
+        """The rate that applies to this employee's pay_frequency, as-is
+        (no conversion): monthly_salary, weekly_rate, or daily_rate."""
+        return {
+            self.MONTHLY: self.monthly_salary,
+            self.WEEKLY: self.weekly_rate,
+            self.DAILY: self.daily_rate,
+        }.get(self.pay_frequency)
 
 
 class Attendance(models.Model):
@@ -401,3 +466,74 @@ class PayrollRun(models.Model):
 
     def __str__(self):
         return f"{self.employee} — {self.month_year}"
+
+
+class WeeklyPayrollRun(models.Model):
+    """
+    The stored result of calculate_weekly_pay() for one Weekly-paid
+    employee for one week -- a separate cadence/run from the monthly
+    PayrollRun above. No days/hours split: weekly_rate is paid as-is,
+    minus Advance/Loan/EOBI given during that week.
+    """
+
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='weekly_payroll_runs')
+    week_start = models.DateField(help_text="First day (Monday) of the paid week.")
+    week_end = models.DateField(help_text="Last day (Sunday) of the paid week.")
+    rate = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        help_text="Employee's weekly_rate as of this run (stored, not looked up live).",
+    )
+    advance = models.DecimalField(max_digits=10, decimal_places=2)
+    loan_installment = models.DecimalField(max_digits=10, decimal_places=2)
+    eobi = models.DecimalField(max_digits=10, decimal_places=2)
+    net_payable = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        help_text="Can be negative for an over-advanced employee -- accepted, not an error.",
+    )
+    locked = models.BooleanField(
+        default=False,
+        help_text="Once a week's payroll has been paid out, lock it here so a later "
+                  "re-run leaves it untouched instead of silently recalculating.",
+    )
+
+    class Meta:
+        unique_together = ('employee', 'week_start')
+        ordering = ['-week_start', 'employee']
+
+    def __str__(self):
+        return f"{self.employee} — week of {self.week_start}"
+
+
+class DailyPayrollRun(models.Model):
+    """
+    The stored result of calculate_daily_pay() for one Daily-paid
+    employee for one day -- a separate cadence/run from the monthly
+    PayrollRun above. No days/hours split: daily_rate is paid as-is,
+    minus Advance/Loan/EOBI given on that day.
+    """
+
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='daily_payroll_runs')
+    work_date = models.DateField(help_text="The paid day.")
+    rate = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        help_text="Employee's daily_rate as of this run (stored, not looked up live).",
+    )
+    advance = models.DecimalField(max_digits=10, decimal_places=2)
+    loan_installment = models.DecimalField(max_digits=10, decimal_places=2)
+    eobi = models.DecimalField(max_digits=10, decimal_places=2)
+    net_payable = models.DecimalField(
+        max_digits=10, decimal_places=2,
+        help_text="Can be negative for an over-advanced employee -- accepted, not an error.",
+    )
+    locked = models.BooleanField(
+        default=False,
+        help_text="Once a day's payroll has been paid out, lock it here so a later "
+                  "re-run leaves it untouched instead of silently recalculating.",
+    )
+
+    class Meta:
+        unique_together = ('employee', 'work_date')
+        ordering = ['-work_date', 'employee']
+
+    def __str__(self):
+        return f"{self.employee} — {self.work_date}"

@@ -82,6 +82,7 @@
   </table>
 
   <div class="row">Name: {{ run.employee.name }}</div>
+  {% if run.employee.job_title %}<div class="row">Designation: {{ run.employee.job_title }}</div>{% endif %}
   <div class="row">Salary @ {{ run.rate }}/-</div>
   <div class="row">No. of Days &amp; Hours: {{ run.days }} - {{ run.hours }}</div>
 

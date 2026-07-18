@@ -6,8 +6,8 @@ from django.db import transaction
 from django.db.models import Sum
 
 from .models import (
-    Advance, Attendance, EOBISettings, Employee, Holiday, Loan,
-    PayrollRun, shift_duration_hours,
+    Advance, Attendance, DailyPayrollRun, EOBISettings, Employee, Holiday,
+    Loan, PayrollRun, WeeklyPayrollRun, shift_duration_hours,
 )
 
 
@@ -76,9 +76,12 @@ def calculate_overtime_pay(employee, month_year, overtime_hours, multiplier=None
     overtime_hours = round2(_to_decimal(overtime_hours))
     weighted_hours = round2(overtime_hours * multiplier)
 
-    if days_in_month > 0 and hours_per_day > 0:
+    if days_in_month > 0 and hours_per_day > 0 and employee.monthly_salary is not None:
         hourly_rate_exact = employee.monthly_salary / (Decimal(days_in_month) * hours_per_day)
     else:
+        # Weekly/Daily-paid employees have no monthly_salary to derive an
+        # hourly rate from -- overtime as computed here only applies to
+        # Monthly-paid employees.
         hourly_rate_exact = Decimal('0')
 
     # Overtime pay is computed from the *unrounded* hourly rate (matching
@@ -426,7 +429,11 @@ def run_payroll_for_month(month_year_input, include_inactive=False):
     month_year = f"{year:04d}-{month:02d}"
 
     employees = Employee.objects.all() if include_inactive else Employee.objects.filter(active=True)
-    employees = employees.order_by('name')
+    # Weekly/Daily-paid employees are handled by their own separate payroll
+    # runs (run_weekly_payroll_for_week / run_daily_payroll_for_day) -- they
+    # have no monthly_salary and don't go through the days/hours split
+    # calculate_pay() does below.
+    employees = employees.filter(pay_frequency=Employee.MONTHLY).order_by('name')
 
     locked_employee_ids = set(
         PayrollRun.objects.filter(month_year=month_year, locked=True)
@@ -472,6 +479,225 @@ def run_payroll_for_month(month_year_input, include_inactive=False):
 
     return {
         'month_year': month_year,
+        'processed': processed,
+        'skipped_not_yet_joined': skipped_not_yet_joined,
+        'skipped_locked': skipped_locked,
+        'total_employees': employees.count(),
+    }
+
+
+# --- Weekly / Daily payroll (separate cadence from the monthly run) ------
+#
+# Weekly and Daily-paid employees have their own rate (weekly_rate /
+# daily_rate) entered directly -- no conversion to/from monthly_salary,
+# and no days/hours split. Each run pays that rate as-is for the period,
+# minus any Advance/Loan/EOBI recorded within it.
+
+
+def _rate_period_pay(employee, rate, period_start, period_end, eobi_settings=None):
+    """
+    Shared math for one Weekly or Daily payroll period: the given rate,
+    as-is, minus Advance/Loan recorded in [period_start, period_end].
+
+    EOBI is deliberately NOT deducted here: EOBISettings.default_amount
+    (and Employee.eobi_override) are monthly figures, and there's no
+    spec for how to prorate a monthly statutory contribution across a
+    week or a single day. Deducting the full monthly amount on every
+    run would badly over-collect (confirmed: a Permanent employee paid
+    daily would otherwise lose an entire month's EOBI every single
+    day). If EOBI needs to be collected from Weekly/Daily-paid
+    employees, that needs an explicit prorating/cadence decision first.
+
+    Returns a dict: {'rate', 'advance', 'loan_installment', 'eobi', 'net_payable'}.
+    """
+    rate = round2(_to_decimal(rate))
+
+    advance_total = Advance.objects.filter(
+        employee=employee, date_given__gte=period_start, date_given__lte=period_end,
+    ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+    advance_total = round2(advance_total)
+
+    loan_total = Loan.objects.filter(
+        employee=employee, date_given__gte=period_start, date_given__lte=period_end,
+    ).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+    loan_total = round2(loan_total)
+
+    eobi_amount = Decimal('0.00')
+
+    net_payable = rate - advance_total - loan_total - eobi_amount
+
+    return {
+        'rate': rate,
+        'advance': advance_total,
+        'loan_installment': loan_total,
+        'eobi': eobi_amount,
+        'net_payable': net_payable,
+    }
+
+
+def calculate_weekly_pay(employee, week_start, eobi_settings=None):
+    """
+    One Weekly-paid employee's pay for the week starting week_start
+    (a Monday, running through week_start + 6 days).
+
+    employee.weekly_rate is paid as-is (no calculation/conversion),
+    minus Advance/Loan/EOBI recorded during that week.
+
+    Returns None if the employee hadn't joined yet by week_end, or isn't
+    a Weekly-paid employee. Otherwise a dict with 'week_start', 'week_end',
+    plus everything from _rate_period_pay().
+    """
+    week_end = week_start + timedelta(days=6)
+    if employee.pay_frequency != Employee.WEEKLY or employee.weekly_rate is None:
+        return None
+    if employee.join_date > week_end:
+        return None
+
+    result = _rate_period_pay(employee, employee.weekly_rate, week_start, week_end, eobi_settings=eobi_settings)
+    result['week_start'] = week_start
+    result['week_end'] = week_end
+    return result
+
+
+def calculate_daily_pay(employee, work_date, eobi_settings=None):
+    """
+    One Daily-paid employee's pay for a single work_date.
+
+    employee.daily_rate is paid as-is (no calculation/conversion),
+    minus Advance/Loan/EOBI recorded on that day.
+
+    Returns None if the employee hadn't joined yet by work_date, or isn't
+    a Daily-paid employee. Otherwise a dict with 'work_date', plus
+    everything from _rate_period_pay().
+    """
+    if employee.pay_frequency != Employee.DAILY or employee.daily_rate is None:
+        return None
+    if employee.join_date > work_date:
+        return None
+
+    result = _rate_period_pay(employee, employee.daily_rate, work_date, work_date, eobi_settings=eobi_settings)
+    result['work_date'] = work_date
+    return result
+
+
+def run_weekly_payroll_for_week(week_start, include_inactive=False):
+    """
+    Calculate and store WeeklyPayrollRun rows for every Weekly-paid
+    (active, unless include_inactive) employee for the week starting
+    week_start (a Monday).
+
+    Mirrors run_payroll_for_month(): locked rows are left untouched, and
+    the whole run happens in one transaction.
+
+    Returns a dict: {'week_start', 'week_end', 'processed',
+    'skipped_not_yet_joined', 'skipped_locked', 'total_employees'}.
+    """
+    week_end = week_start + timedelta(days=6)
+
+    employees = Employee.objects.filter(pay_frequency=Employee.WEEKLY)
+    if not include_inactive:
+        employees = employees.filter(active=True)
+    employees = employees.order_by('name')
+
+    locked_employee_ids = set(
+        WeeklyPayrollRun.objects.filter(week_start=week_start, locked=True)
+        .values_list('employee_id', flat=True)
+    )
+
+    eobi_settings = EOBISettings.get_solo()
+
+    processed = 0
+    skipped_not_yet_joined = 0
+    skipped_locked = 0
+
+    with transaction.atomic():
+        for emp in employees:
+            if emp.id in locked_employee_ids:
+                skipped_locked += 1
+                continue
+
+            result = calculate_weekly_pay(emp, week_start, eobi_settings=eobi_settings)
+            if result is None:
+                skipped_not_yet_joined += 1
+                continue
+
+            WeeklyPayrollRun.objects.update_or_create(
+                employee=emp,
+                week_start=week_start,
+                defaults=dict(
+                    week_end=week_end,
+                    rate=result['rate'],
+                    advance=result['advance'],
+                    loan_installment=result['loan_installment'],
+                    eobi=result['eobi'],
+                    net_payable=result['net_payable'],
+                ),
+            )
+            processed += 1
+
+    return {
+        'week_start': week_start,
+        'week_end': week_end,
+        'processed': processed,
+        'skipped_not_yet_joined': skipped_not_yet_joined,
+        'skipped_locked': skipped_locked,
+        'total_employees': employees.count(),
+    }
+
+
+def run_daily_payroll_for_day(work_date, include_inactive=False):
+    """
+    Calculate and store DailyPayrollRun rows for every Daily-paid
+    (active, unless include_inactive) employee for one work_date.
+
+    Mirrors run_payroll_for_month(): locked rows are left untouched, and
+    the whole run happens in one transaction.
+
+    Returns a dict: {'work_date', 'processed', 'skipped_not_yet_joined',
+    'skipped_locked', 'total_employees'}.
+    """
+    employees = Employee.objects.filter(pay_frequency=Employee.DAILY)
+    if not include_inactive:
+        employees = employees.filter(active=True)
+    employees = employees.order_by('name')
+
+    locked_employee_ids = set(
+        DailyPayrollRun.objects.filter(work_date=work_date, locked=True)
+        .values_list('employee_id', flat=True)
+    )
+
+    eobi_settings = EOBISettings.get_solo()
+
+    processed = 0
+    skipped_not_yet_joined = 0
+    skipped_locked = 0
+
+    with transaction.atomic():
+        for emp in employees:
+            if emp.id in locked_employee_ids:
+                skipped_locked += 1
+                continue
+
+            result = calculate_daily_pay(emp, work_date, eobi_settings=eobi_settings)
+            if result is None:
+                skipped_not_yet_joined += 1
+                continue
+
+            DailyPayrollRun.objects.update_or_create(
+                employee=emp,
+                work_date=work_date,
+                defaults=dict(
+                    rate=result['rate'],
+                    advance=result['advance'],
+                    loan_installment=result['loan_installment'],
+                    eobi=result['eobi'],
+                    net_payable=result['net_payable'],
+                ),
+            )
+            processed += 1
+
+    return {
+        'work_date': work_date,
         'processed': processed,
         'skipped_not_yet_joined': skipped_not_yet_joined,
         'skipped_locked': skipped_locked,

@@ -1,7 +1,7 @@
 import calendar
 import io
 from datetime import date as date_cls
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django import forms
@@ -19,7 +19,8 @@ from xhtml2pdf import pisa
 from .forms import DailyAttendanceEntryFormSet
 from .models import Attendance, Employee, OvertimeEntry, PayrollRun
 from .payroll import (
-    InvalidMonthYear, calculate_overtime_pay, run_payroll_for_month,
+    InvalidMonthYear, calculate_overtime_pay, run_daily_payroll_for_day,
+    run_payroll_for_month, run_weekly_payroll_for_week,
 )
 
 User = get_user_model()
@@ -320,6 +321,76 @@ def run_payroll_view(request):
 
     context = {'prefill_month': prefill_month}
     return render(request, 'attendance/run_payroll.html', context)
+
+
+@staff_member_required
+def run_weekly_payroll_view(request):
+    """
+    The in-app runner for Weekly-paid employees -- a separate cadence
+    from the monthly run above. Always normalizes whatever date is
+    picked to that week's Monday, so it doesn't matter which day of
+    the week someone happens to click.
+    """
+    prefill_date = request.GET.get('week_start') or date_cls.today().isoformat()
+
+    if request.method == 'POST':
+        picked = _parse_date(request.POST.get('week_start'))
+        include_inactive = bool(request.POST.get('include_inactive'))
+        if picked is None:
+            messages.error(request, 'Enter a valid date.')
+            return redirect(reverse('run_weekly_payroll'))
+
+        week_start = picked - timedelta(days=picked.weekday())
+        result = run_weekly_payroll_for_week(week_start, include_inactive=include_inactive)
+
+        if result['total_employees'] == 0:
+            messages.warning(request, 'No Weekly-paid employees to run payroll for.')
+        else:
+            summary = (
+                f"Weekly payroll run complete for {result['week_start']} – {result['week_end']} — "
+                f"{result['processed']} employee(s) processed."
+            )
+            if result['skipped_not_yet_joined']:
+                summary += f" {result['skipped_not_yet_joined']} skipped (joined after this week)."
+            if result['skipped_locked']:
+                summary += f" {result['skipped_locked']} skipped (locked -- already finalized)."
+            messages.success(request, summary)
+        return redirect(reverse('admin:attendance_weeklypayrollrun_changelist'))
+
+    context = {'prefill_date': prefill_date, 'label': 'Weekly', 'run_url': reverse('run_weekly_payroll')}
+    return render(request, 'attendance/run_weekly_or_daily_payroll.html', context)
+
+
+@staff_member_required
+def run_daily_payroll_view(request):
+    """The in-app runner for Daily-paid employees -- a separate cadence from the monthly run above."""
+    prefill_date = request.GET.get('work_date') or date_cls.today().isoformat()
+
+    if request.method == 'POST':
+        work_date = _parse_date(request.POST.get('work_date'))
+        include_inactive = bool(request.POST.get('include_inactive'))
+        if work_date is None:
+            messages.error(request, 'Enter a valid date.')
+            return redirect(reverse('run_daily_payroll'))
+
+        result = run_daily_payroll_for_day(work_date, include_inactive=include_inactive)
+
+        if result['total_employees'] == 0:
+            messages.warning(request, 'No Daily-paid employees to run payroll for.')
+        else:
+            summary = (
+                f"Daily payroll run complete for {result['work_date']} — "
+                f"{result['processed']} employee(s) processed."
+            )
+            if result['skipped_not_yet_joined']:
+                summary += f" {result['skipped_not_yet_joined']} skipped (joined after this day)."
+            if result['skipped_locked']:
+                summary += f" {result['skipped_locked']} skipped (locked -- already finalized)."
+            messages.success(request, summary)
+        return redirect(reverse('admin:attendance_dailypayrollrun_changelist'))
+
+    context = {'prefill_date': prefill_date, 'label': 'Daily', 'run_url': reverse('run_daily_payroll')}
+    return render(request, 'attendance/run_weekly_or_daily_payroll.html', context)
 
 
 class FirstRunSetupForm(forms.Form):

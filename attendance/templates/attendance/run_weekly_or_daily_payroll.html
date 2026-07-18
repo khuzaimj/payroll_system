@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run {{ label }} Payroll</title>
+  <style>
+    :root {
+      --ink: #1c1e21;
+      --muted: #6b7280;
+      --line: #e3e5e8;
+      --accent: #2f5d50;
+      --accent-light: #eaf1ee;
+      --bg: #f7f7f5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .wrap {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 32px 20px 80px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 24px; }
+    a.back { color: var(--accent); text-decoration: none; font-size: 0.85rem; }
+    a.back:hover { text-decoration: underline; }
+
+    .messages { margin-bottom: 18px; }
+    .msg {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      margin-bottom: 8px;
+      border: 1px solid;
+    }
+    .msg.success { background: var(--accent-light); border-color: #cfe0d8; color: #234a3d; }
+    .msg.warning { background: #fff8e6; border-color: #f0dfa8; color: #7a5c00; }
+    .msg.error { background: #fdecea; border-color: #f3c6c1; color: #922018; }
+
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 24px;
+    }
+    .field { margin-bottom: 18px; }
+    .field label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input[type="date"] {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 1rem;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 22px;
+      font-size: 0.9rem;
+    }
+    .checkbox-row input { width: 16px; height: 16px; }
+    .hint {
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-top: 4px;
+    }
+    button.run {
+      width: 100%;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button.run:hover { background: #26463c; }
+    .note {
+      margin-top: 18px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Run {{ label }} Payroll</h1>
+      <a class="back" href="/admin/attendance/">&larr; Back to admin</a>
+    </header>
+    {% if label == 'Weekly' %}
+      <p class="sub">Calculates net payable (weekly_rate minus Advance, Loan, EOBI) for every active Weekly-paid employee, for the Monday–Sunday week containing the date below.</p>
+    {% else %}
+      <p class="sub">Calculates net payable (daily_rate minus Advance, Loan, EOBI) for every active Daily-paid employee, for the date below.</p>
+    {% endif %}
+
+    {% if messages %}
+      <div class="messages">
+        {% for message in messages %}
+          <div class="msg {{ message.tags }}">{{ message }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <div class="card">
+      <form method="post" action="{{ run_url }}">
+        {% csrf_token %}
+        <div class="field">
+          {% if label == 'Weekly' %}
+            <label for="id_week_start">Any date in the week to run</label>
+            <input type="date" id="id_week_start" name="week_start" value="{{ prefill_date }}" required>
+            <p class="hint">Automatically normalized to that week's Monday–Sunday.</p>
+          {% else %}
+            <label for="id_work_date">Date</label>
+            <input type="date" id="id_work_date" name="work_date" value="{{ prefill_date }}" required>
+          {% endif %}
+        </div>
+        <div class="checkbox-row">
+          <input type="checkbox" id="id_include_inactive" name="include_inactive">
+          <label for="id_include_inactive" style="margin:0;">Also include employees who've left (inactive)</label>
+        </div>
+        <button type="submit" class="run">Run {{ label }} Payroll</button>
+      </form>
+      <p class="note">
+        Safe to run more than once for the same period — this updates
+        each employee's numbers in place rather than creating duplicates,
+        so it's fine to re-run after fixing a data-entry mistake.
+      </p>
+    </div>
+  </div>
+</body>
+</html>
